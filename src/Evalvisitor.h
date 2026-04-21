@@ -47,8 +47,10 @@ public:
         return nullptr;
     }
     void assignVar(const std::string &n, const Value &v) {
-        // If exists in global (scope 0), assign to global.
-        // Otherwise assign to innermost.
+        // Scope rule: globals are accessible everywhere.
+        // If the name exists as a global, write to global.
+        // Otherwise, write to the innermost scope (creating a local).
+        // Parameters live in the innermost scope, so they naturally shadow.
         if (scopes.size() > 1) {
             auto it = scopes[0].find(n);
             if (it != scopes[0].end()) { it->second = v; return; }
@@ -63,6 +65,35 @@ public:
         if (!a.has_value()) return Value::makeNone();
         if (a.type() == typeid(Value)) return std::any_cast<Value>(a);
         return Value::makeNone();
+    }
+
+    static std::string processEscapes(const std::string &in) {
+        std::string r;
+        r.reserve(in.size());
+        for (size_t i = 0; i < in.size(); i++) {
+            char c = in[i];
+            if (c == '\\' && i + 1 < in.size()) {
+                char n = in[i + 1];
+                switch (n) {
+                    case 'n': r += '\n'; break;
+                    case 't': r += '\t'; break;
+                    case 'r': r += '\r'; break;
+                    case '\\': r += '\\'; break;
+                    case '\'': r += '\''; break;
+                    case '"': r += '"'; break;
+                    case '0': r += '\0'; break;
+                    case 'a': r += '\a'; break;
+                    case 'b': r += '\b'; break;
+                    case 'f': r += '\f'; break;
+                    case 'v': r += '\v'; break;
+                    default: r += n; break;
+                }
+                i++;
+            } else {
+                r += c;
+            }
+        }
+        return r;
     }
 
     // Helper: determine if any is a flow signal
@@ -615,7 +646,7 @@ public:
             if (raw.size() >= 2 && (raw.front() == '"' || raw.front() == '\'')) {
                 raw = raw.substr(1, raw.size() - 2);
             }
-            res += raw;
+            res += processEscapes(raw);
         }
         return std::any(Value::makeStr(res));
     }
@@ -631,14 +662,14 @@ public:
                 size_t type = sym->getType();
                 if (type == Python3Parser::FORMAT_STRING_LITERAL) {
                     std::string t = term->getText();
-                    // replace {{ and }}
+                    // replace {{ and }} first, then process backslash escapes
                     std::string u;
                     for (size_t i = 0; i < t.size(); i++) {
                         if (i + 1 < t.size() && t[i] == '{' && t[i+1] == '{') { u += '{'; i++; }
                         else if (i + 1 < t.size() && t[i] == '}' && t[i+1] == '}') { u += '}'; i++; }
                         else u += t[i];
                     }
-                    out += u;
+                    out += processEscapes(u);
                 }
             } else if (auto *tl = dynamic_cast<Python3Parser::TestlistContext *>(ch)) {
                 // evaluate
@@ -659,7 +690,10 @@ public:
 
     virtual std::any visitTestlist(Python3Parser::TestlistContext *ctx) override {
         auto tests = ctx->test();
-        if (tests.size() == 1) return visit(tests[0]);
+        auto commas = ctx->COMMA();
+        // Trailing comma with single item = 1-tuple
+        bool trailing = commas.size() >= tests.size() && tests.size() == 1;
+        if (tests.size() == 1 && !trailing) return visit(tests[0]);
         std::vector<Value> t;
         for (auto *e : tests) t.push_back(toValue(visit(e)));
         return std::any(Value::makeTuple(std::move(t)));
