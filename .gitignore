@@ -1,0 +1,11 @@
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+Makefile
+code
+*.o
+*.a
+generated/CMakeFiles/
+generated/Makefile
+generated/cmake_install.cmake
+generated/libPyAntlr.a
